@@ -1,8 +1,8 @@
 {
   "info": {
-    "_postman_id": "7f6b1b6e-2f4c-4c32-9b14-1a2b3c4d5e6f",
-    "name": "InventoryAPI Concurrency Demo",
-    "description": "Demonstrates an EF Core race condition and optimistic concurrency fix using 20 simultaneous purchase requests.",
+    "_postman_id": "8b2d4f90-3a1c-4d5e-9f70-112233445566",
+    "name": "InventoryAPI Redis Cache Consistency Suite",
+    "description": "Project Dawn test suite comparing TTL-only (Strategy A), Delete-after-write (Strategy B), and Versioned-key (Strategy C) Redis caching strategies alongside controlled stale-cache race reproduction and EF Core optimistic concurrency regression.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -10,248 +10,679 @@
       "key": "baseUrl",
       "value": "http://localhost:5000",
       "type": "string"
+    },
+    {
+      "key": "refillDelayMs",
+      "value": "1500",
+      "type": "string"
     }
   ],
   "item": [
     {
-      "name": "1. Get Current Stock",
-      "event": [
+      "name": "01. Health Check and Initial Stock",
+      "item": [
         {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.test('Status code is 200', function () {",
-              "    pm.response.to.have.status(200);",
-              "});",
-              "const json = pm.response.json();",
-              "console.log('Current stock:', json.remainingStock);",
-              "pm.test('Response includes remainingStock', function () {",
-              "    pm.expect(json.remainingStock).to.be.a('number');",
-              "});"
-            ]
-          }
-        }
-      ],
-      "request": {
-        "method": "GET",
-        "header": [],
-        "url": {
-          "raw": "{{baseUrl}}/Inventory/stock",
-          "host": [
-            "{{baseUrl}}"
+          "name": "Health Check (SQLite + Redis)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Health check returned HTTP 200', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "const json = pm.response.json();",
+                  "console.log('Health:', json);",
+                  "pm.test('SQLite and Redis are connected', function () {",
+                  "    pm.expect(json.sqlite).to.eql('Connected');",
+                  "    pm.expect(json.redis).to.include('Connected');",
+                  "});"
+                ]
+              }
+            }
           ],
-          "path": [
-            "Inventory",
-            "stock"
-          ]
-        }
-      },
-      "response": []
-    },
-    {
-      "name": "2. Reset Stock",
-      "event": [
-        {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.test('Status code is 200', function () {",
-              "    pm.response.to.have.status(200);",
-              "});",
-              "const json = pm.response.json();",
-              "pm.test('Stock was reset to 5', function () {",
-              "    pm.expect(json.remainingStock).to.eql(5);",
-              "});"
-            ]
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/Inventory/health",
+              "host": ["{{baseUrl}}"],
+              "path": ["Inventory", "health"]
+            }
           }
-        }
-      ],
-      "request": {
-        "method": "POST",
-        "header": [],
-        "url": {
-          "raw": "{{baseUrl}}/Inventory/reset",
-          "host": [
-            "{{baseUrl}}"
-          ],
-          "path": [
-            "Inventory",
-            "reset"
-          ]
-        }
-      },
-      "response": []
-    },
-    {
-      "name": "3. Single Purchase",
-      "event": [
-        {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.test('Status code is 200 (Purchased) or 409 (Sold out)', function () {",
-              "    pm.expect(pm.response.code).to.be.oneOf([200, 409]);",
-              "});",
-              "const json = pm.response.json();",
-              "console.log('Single purchase result:', pm.response.code, json);"
-            ]
-          }
-        }
-      ],
-      "request": {
-        "method": "POST",
-        "header": [],
-        "url": {
-          "raw": "{{baseUrl}}/Inventory/buy",
-          "host": [
-            "{{baseUrl}}"
-          ],
-          "path": [
-            "Inventory",
-            "buy"
-          ]
-        }
-      },
-      "response": []
-    },
-    {
-      "name": "4. Concurrent Purchase Test (20 Simultaneous Requests)",
-      "event": [
-        {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "const baseUrl = pm.variables.replaceIn('{{baseUrl}}');",
-              "const totalRequests = 20;",
-              "let completed = 0;",
-              "let successCount = 0;",
-              "let conflictCount = 0;",
-              "let otherCount = 0;",
-              "",
-              "pm.test('Pre-test reset returned 200', function () {",
-              "    pm.response.to.have.status(200);",
-              "});",
-              "",
-              "for (let i = 0; i < totalRequests; i++) {",
-              "    pm.sendRequest({",
-              "        url: `${baseUrl}/Inventory/buy`,",
-              "        method: 'POST'",
-              "    }, function (err, res) {",
-              "        completed++;",
-              "",
-              "        if (err) {",
-              "            otherCount++;",
-              "            console.error(`Request #${i + 1} error:`, err);",
-              "        } else if (res.code === 200) {",
-              "            successCount++;",
-              "        } else if (res.code === 409) {",
-              "            conflictCount++;",
-              "        } else {",
-              "            otherCount++;",
-              "            console.warn(`Request #${i + 1} unexpected status:`, res.code, res.text());",
-              "        }",
-              "",
-              "        if (completed === totalRequests) {",
-              "            pm.sendRequest({",
-              "                url: `${baseUrl}/Inventory/stock`,",
-              "                method: 'GET'",
-              "            }, function (stockErr, stockRes) {",
-              "                const stockJson = !stockErr && stockRes ? stockRes.json() : {};",
-              "                const finalStock = stockJson.remainingStock;",
-              "",
-              "                console.log('=== Concurrent Purchase Test Report ===');",
-              "                console.log('Successful purchases (HTTP 200):', successCount);",
-              "                console.log('Rejected purchases (HTTP 409):', conflictCount);",
-              "                console.log('Other responses / errors:', otherCount);",
-              "                console.log('Final remaining stock:', finalStock);",
-              "",
-              "                pm.collectionVariables.set('lastSuccessCount', successCount);",
-              "                pm.collectionVariables.set('lastConflictCount', conflictCount);",
-              "                pm.collectionVariables.set('lastFinalStock', finalStock);",
-              "",
-              "                pm.test(`Summary -> Succeeded (200): ${successCount}, Rejected (409): ${conflictCount}, Final Stock: ${finalStock}`, function () {",
-              "                    pm.expect(completed).to.eql(totalRequests);",
-              "                });",
-              "",
-              "                pm.test('Exactly 5 purchases succeeded (HTTP 200)', function () {",
-              "                    pm.expect(successCount).to.eql(5);",
-              "                });",
-              "",
-              "                pm.test('Remaining 15 purchases rejected (HTTP 409 Conflict)', function () {",
-              "                    pm.expect(conflictCount).to.eql(15);",
-              "                });",
-              "",
-              "                pm.test('Final stock is 0 and never negative', function () {",
-              "                    pm.expect(finalStock).to.eql(0);",
-              "                    pm.expect(finalStock).to.be.at.least(0);",
-              "                });",
-              "            });",
-              "        }",
-              "    });",
-              "}"
-            ]
-          }
-        }
-      ],
-      "request": {
-        "method": "POST",
-        "header": [],
-        "url": {
-          "raw": "{{baseUrl}}/Inventory/reset",
-          "host": [
-            "{{baseUrl}}"
-          ],
-          "path": [
-            "Inventory",
-            "reset"
-          ]
         },
-        "description": "Resets stock to 5, fires 20 simultaneous POST /Inventory/buy requests via pm.sendRequest(), checks GET /Inventory/stock, and reports 200/409 counts and final stock."
-      },
-      "response": []
-    },
-    {
-      "name": "5. Final Stock Verification",
-      "event": [
         {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.test('Status code is 200', function () {",
-              "    pm.response.to.have.status(200);",
-              "});",
-              "const json = pm.response.json();",
-              "console.log('Verified final stock:', json.remainingStock);",
-              "pm.test('Final stock is 0', function () {",
-              "    pm.expect(json.remainingStock).to.eql(0);",
-              "});",
-              "pm.test('Final stock is never negative', function () {",
-              "    pm.expect(json.remainingStock).to.be.at.least(0);",
-              "});"
-            ]
+          "name": "Initial Stock",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('GET /Inventory/stock returned HTTP 200', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "const json = pm.response.json();",
+                  "console.log('Initial Stock:', json.remainingStock, 'Cache:', pm.response.headers.get('X-Cache-Status'), 'RT(ms):', pm.response.responseTime);",
+                  "pm.test('Response has numeric remainingStock', function () {",
+                  "    pm.expect(json.remainingStock).to.be.a('number');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/Inventory/stock",
+              "host": ["{{baseUrl}}"],
+              "path": ["Inventory", "stock"]
+            }
           }
         }
-      ],
-      "request": {
-        "method": "GET",
-        "header": [],
-        "url": {
-          "raw": "{{baseUrl}}/Inventory/stock",
-          "host": [
-            "{{baseUrl}}"
+      ]
+    },
+    {
+      "name": "02. Reset Inventory",
+      "item": [
+        {
+          "name": "Clear Dev Cache Keys",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Dev test cache cleared (200)', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});"
+                ]
+              }
+            }
           ],
-          "path": [
-            "Inventory",
-            "stock"
-          ]
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/Inventory/test/clear-cache",
+              "host": ["{{baseUrl}}"],
+              "path": ["Inventory", "test", "clear-cache"]
+            }
+          }
+        },
+        {
+          "name": "Reset Stock to 5",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('POST /Inventory/reset returned HTTP 200', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "const json = pm.response.json();",
+                  "pm.test('Stock reset to 5', function () {",
+                  "    pm.expect(json.remainingStock).to.eql(5);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/Inventory/reset",
+              "host": ["{{baseUrl}}"],
+              "path": ["Inventory", "reset"]
+            }
+          }
         }
-      },
-      "response": []
+      ]
+    },
+    {
+      "name": "03. Warm Cache & Repeated Warm-Cache GETs",
+      "item": [
+        {
+          "name": "Warm the Redis Cache (First GET = MISS)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Warming GET returned 200', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "console.log('Warm status:', pm.response.headers.get('X-Cache-Status'), 'Key:', pm.response.headers.get('X-Cache-Key'), 'RT(ms):', pm.response.responseTime);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/Inventory/stock",
+              "host": ["{{baseUrl}}"],
+              "path": ["Inventory", "stock"]
+            }
+          }
+        },
+        {
+          "name": "Repeated Warm-Cache GET Requests (30x Latency Benchmark)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const baseUrl = pm.variables.replaceIn('{{baseUrl}}');",
+                  "const iterations = 30;",
+                  "const latencies = [];",
+                  "let hits = 0;",
+                  "let completed = 0;",
+                  "",
+                  "function runNext(index) {",
+                  "    if (index >= iterations) {",
+                  "        const sorted = [...latencies].sort((a, b) => a - b);",
+                  "        const avg = latencies.reduce((a, b) => a + b, 0) / latencies.length;",
+                  "        const p95Index = Math.ceil(0.95 * sorted.length) - 1;",
+                  "        const p95 = sorted[Math.max(0, p95Index)];",
+                  "        console.log('=== Warm-Cache GET Benchmark ===');",
+                  "        console.log('Samples:', latencies.length, 'Cache Hits:', hits);",
+                  "        console.log('Latencies(ms):', JSON.stringify(latencies));",
+                  "        console.log(`Avg: ${avg.toFixed(2)} ms | p95: ${p95} ms | Max: ${sorted[sorted.length - 1]} ms`);",
+                  "        pm.test(`Warm-cache p95 (${p95} ms) <= 150 ms`, function () {",
+                  "            pm.expect(p95).to.be.at.most(150);",
+                  "        });",
+                  "        pm.test('All repeated warm GETs were cache HITs', function () {",
+                  "            pm.expect(hits).to.eql(iterations);",
+                  "        });",
+                  "        return;",
+                  "    }",
+                  "    pm.sendRequest({ url: `${baseUrl}/Inventory/stock`, method: 'GET' }, function (err, res) {",
+                  "        completed++;",
+                  "        if (!err && res) {",
+                  "            latencies.push(res.responseTime);",
+                  "            if (res.headers.get('X-Cache-Status') === 'HIT') hits++;",
+                  "        }",
+                  "        runNext(index + 1);",
+                  "    });",
+                  "}",
+                  "",
+                  "pm.test('Initial warm GET was a HIT', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    pm.expect(pm.response.headers.get('X-Cache-Status')).to.eql('HIT');",
+                  "});",
+                  "runNext(0);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/Inventory/stock",
+              "host": ["{{baseUrl}}"],
+              "path": ["Inventory", "stock"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "04. Strategy A — TTL-Only Caching Tests",
+      "item": [
+        {
+          "name": "Strategy A Comparison (Warm -> Buy -> Post-Commit Reads)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const baseUrl = pm.variables.replaceIn('{{baseUrl}}');",
+                  "pm.test('Pre-test clear-cache succeeded', () => pm.response.to.have.status(200));",
+                  "",
+                  "// 1. Reset to 5",
+                  "pm.sendRequest({ url: `${baseUrl}/Inventory/reset?strategy=TtlOnly`, method: 'POST' }, function (e1, r1) {",
+                  "    // 2. Warm TTL-only cache (reads 5)",
+                  "    pm.sendRequest({ url: `${baseUrl}/Inventory/stock?strategy=TtlOnly`, method: 'GET' }, function (e2, r2) {",
+                  "        const warmStock = r2.json().remainingStock;",
+                  "        // 3. Purchase 1 item (authoritative SQLite becomes 4; TTL-only does NOT invalidate)",
+                  "        pm.sendRequest({ url: `${baseUrl}/Inventory/buy?strategy=TtlOnly`, method: 'POST' }, function (e3, r3) {",
+                  "            const expectedStock = r3.json().remainingStock;",
+                  "            let staleCount = 0;",
+                  "            const rts = [];",
+                  "            let done = 0;",
+                  "            for (let i = 0; i < 10; i++) {",
+                  "                pm.sendRequest({ url: `${baseUrl}/Inventory/stock?strategy=TtlOnly`, method: 'GET' }, function (e4, r4) {",
+                  "                    done++;",
+                  "                    rts.push(r4.responseTime);",
+                  "                    const actual = r4.json().remainingStock;",
+                  "                    if (actual !== expectedStock) staleCount++;",
+                  "                    if (done === 10) {",
+                  "                        console.log('=== Strategy A (TtlOnly) Report ===');",
+                  "                        console.log('Expected SQLite stock:', expectedStock, '| Observed stale responses:', staleCount, '/ 10 | Warm cache read:', warmStock);",
+                  "                        console.log('Response times (ms):', JSON.stringify(rts));",
+                  "                        pm.test(`Strategy A stale count observed: ${staleCount}/10 (demonstrates stale window until 30s TTL expires)`, function () {",
+                  "                            pm.expect(staleCount).to.be.above(0);",
+                  "                        });",
+                  "                    }",
+                  "                });",
+                  "            }",
+                  "        });",
+                  "    });",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/Inventory/test/clear-cache",
+              "host": ["{{baseUrl}}"],
+              "path": ["Inventory", "test", "clear-cache"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "05. Strategy B — Delete-After-Write & Controlled Refill Race",
+      "item": [
+        {
+          "name": "Strategy B Normal Post-Commit Check (Warm -> Buy -> Read)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const baseUrl = pm.variables.replaceIn('{{baseUrl}}');",
+                  "pm.sendRequest({ url: `${baseUrl}/Inventory/reset?strategy=DeleteAfterWrite`, method: 'POST' }, function () {",
+                  "    pm.sendRequest({ url: `${baseUrl}/Inventory/stock?strategy=DeleteAfterWrite`, method: 'GET' }, function () {",
+                  "        pm.sendRequest({ url: `${baseUrl}/Inventory/buy?strategy=DeleteAfterWrite`, method: 'POST' }, function (eBuy, rBuy) {",
+                  "            const expected = rBuy.json().remainingStock;",
+                  "            pm.sendRequest({ url: `${baseUrl}/Inventory/stock?strategy=DeleteAfterWrite`, method: 'GET' }, function (eGet, rGet) {",
+                  "                const actual = rGet.json().remainingStock;",
+                  "                console.log('Strategy B sequential post-commit -> Expected:', expected, 'Actual:', actual, 'Cache:', rGet.headers.get('X-Cache-Status'), 'RT(ms):', rGet.responseTime);",
+                  "                pm.test('Sequential Delete-after-write matches SQLite (4)', function () {",
+                  "                    pm.expect(actual).to.eql(expected);",
+                  "                    pm.expect(rGet.headers.get('X-Cache-Status')).to.eql('MISS');",
+                  "                });",
+                  "            });",
+                  "        });",
+                  "    });",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/Inventory/test/clear-cache",
+              "host": ["{{baseUrl}}"],
+              "path": ["Inventory", "test", "clear-cache"]
+            }
+          }
+        },
+        {
+          "name": "Controlled Stale-Cache Refill Race (Strategy B Fails -> Stale 5)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const baseUrl = pm.variables.replaceIn('{{baseUrl}}');",
+                  "const delayMs = pm.variables.replaceIn('{{refillDelayMs}}');",
+                  "",
+                  "pm.sendRequest({ url: `${baseUrl}/Inventory/test/clear-cache`, method: 'POST' }, function () {",
+                  "    pm.sendRequest({ url: `${baseUrl}/Inventory/reset?strategy=DeleteAfterWrite`, method: 'POST' }, function () {",
+                  "        let expectedAfterBuy = null;",
+                  "        let slowReaderDone = false;",
+                  "        let buyDone = false;",
+                  "",
+                  "        function maybeVerify() {",
+                  "            if (!slowReaderDone || !buyDone) return;",
+                  "            pm.sendRequest({ url: `${baseUrl}/Inventory/stock?strategy=DeleteAfterWrite`, method: 'GET' }, function (eNew, rNew) {",
+                  "                const actual = rNew.json().remainingStock;",
+                  "                console.log('=== Controlled Race (Strategy B: DeleteAfterWrite) ===');",
+                  "                console.log('Expected SQLite:', expectedAfterBuy, '| New Post-Commit GET:', actual, '| Cache Status:', rNew.headers.get('X-Cache-Status'));",
+                  "                pm.test(`Strategy B race reproduced: expected ${expectedAfterBuy}, got stale ${actual}`, function () {",
+                  "                    pm.expect(actual).to.not.eql(expectedAfterBuy);",
+                  "                    pm.expect(actual).to.eql(5);",
+                  "                    pm.expect(rNew.headers.get('X-Cache-Status')).to.eql('HIT');",
+                  "                });",
+                  "            });",
+                  "        }",
+                  "",
+                  "        // Step 1: Slow GET reads 5 from SQLite and pauses before writing Redis",
+                  "        pm.sendRequest({ url: `${baseUrl}/Inventory/stock?strategy=DeleteAfterWrite&refillDelayMs=${delayMs}`, method: 'GET' }, function (eSlow, rSlow) {",
+                  "            slowReaderDone = true;",
+                  "            console.log('Overlapping slow GET finished with:', rSlow.json().remainingStock);",
+                  "            maybeVerify();",
+                  "        });",
+                  "",
+                  "        // Step 2: While slow GET is paused, purchase updates SQLite (5 -> 4) and deletes Redis key",
+                  "        setTimeout(function () {",
+                  "            pm.sendRequest({ url: `${baseUrl}/Inventory/buy?strategy=DeleteAfterWrite`, method: 'POST' }, function (eBuy, rBuy) {",
+                  "                buyDone = true;",
+                  "                expectedAfterBuy = rBuy.json().remainingStock;",
+                  "                console.log('Concurrent Buy committed:', expectedAfterBuy, 'Cache action:', rBuy.headers.get('X-Cache-Status'));",
+                  "                maybeVerify();",
+                  "            });",
+                  "        }, 300);",
+                  "    });",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/Inventory/health",
+              "host": ["{{baseUrl}}"],
+              "path": ["Inventory", "health"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "06. Strategy C — Versioned-Key Strategy & Controlled Race Immunity",
+      "item": [
+        {
+          "name": "Controlled Refill Race Under Strategy C (VersionedKey Prevents Stale Cache)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const baseUrl = pm.variables.replaceIn('{{baseUrl}}');",
+                  "const delayMs = pm.variables.replaceIn('{{refillDelayMs}}');",
+                  "",
+                  "pm.sendRequest({ url: `${baseUrl}/Inventory/test/clear-cache`, method: 'POST' }, function () {",
+                  "    pm.sendRequest({ url: `${baseUrl}/Inventory/reset?strategy=VersionedKey`, method: 'POST' }, function () {",
+                  "        let expectedAfterBuy = null;",
+                  "        let slowReaderDone = false;",
+                  "        let buyDone = false;",
+                  "",
+                  "        function maybeVerify() {",
+                  "            if (!slowReaderDone || !buyDone) return;",
+                  "            pm.sendRequest({ url: `${baseUrl}/Inventory/stock?strategy=VersionedKey`, method: 'GET' }, function (eNew, rNew) {",
+                  "                const actual = rNew.json().remainingStock;",
+                  "                console.log('=== Controlled Race (Strategy C: VersionedKey) ===');",
+                  "                console.log('Expected SQLite:', expectedAfterBuy, '| New Post-Commit GET:', actual, '| Cache Status:', rNew.headers.get('X-Cache-Status'), '| Key:', rNew.headers.get('X-Cache-Key'));",
+                  "                pm.test('Strategy C immune to refill race: post-commit GET matches SQLite (4)', function () {",
+                  "                    pm.expect(actual).to.eql(expectedAfterBuy);",
+                  "                    pm.expect(actual).to.eql(4);",
+                  "                    pm.expect(rNew.headers.get('X-Cache-Status')).to.eql('MISS');",
+                  "                });",
+                  "            });",
+                  "        }",
+                  "",
+                  "        pm.sendRequest({ url: `${baseUrl}/Inventory/stock?strategy=VersionedKey&refillDelayMs=${delayMs}`, method: 'GET' }, function (eSlow, rSlow) {",
+                  "            slowReaderDone = true;",
+                  "            console.log('Overlapping slow GET wrote to old key:', rSlow.headers.get('X-Cache-Key'), 'with value:', rSlow.json().remainingStock);",
+                  "            maybeVerify();",
+                  "        });",
+                  "",
+                  "        setTimeout(function () {",
+                  "            pm.sendRequest({ url: `${baseUrl}/Inventory/buy?strategy=VersionedKey`, method: 'POST' }, function (eBuy, rBuy) {",
+                  "                buyDone = true;",
+                  "                expectedAfterBuy = rBuy.json().remainingStock;",
+                  "                console.log('Concurrent Buy committed:', expectedAfterBuy, 'New Gen:', rBuy.headers.get('X-Cache-Generation'));",
+                  "                maybeVerify();",
+                  "            });",
+                  "        }, 300);",
+                  "    });",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/Inventory/health",
+              "host": ["{{baseUrl}}"],
+              "path": ["Inventory", "health"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "07. Concurrent Readers & Writers + 100 Post-Commit Consistency Checks",
+      "item": [
+        {
+          "name": "Concurrent Readers and Writers (Distinguishing Overlapping vs Post-Commit Reads)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const baseUrl = pm.variables.replaceIn('{{baseUrl}}');",
+                  "pm.sendRequest({ url: `${baseUrl}/Inventory/reset`, method: 'POST' }, function () {",
+                  "    let writesCompleted = 0;",
+                  "    let overlappingReadsCompleted = 0;",
+                  "    let successfulBuys = 0;",
+                  "    let conflictBuys = 0;",
+                  "    const overlappingValues = [];",
+                  "",
+                  "    function checkDone() {",
+                  "        if (writesCompleted < 3 || overlappingReadsCompleted < 10) return;",
+                  "        const expectedRemaining = 5 - successfulBuys;",
+                  "        pm.sendRequest({ url: `${baseUrl}/Inventory/stock`, method: 'GET' }, function (ePost, rPost) {",
+                  "            const postStock = rPost.json().remainingStock;",
+                  "            console.log('=== Concurrent Readers & Writers ===');",
+                  "            console.log('Overlapping read values (expected mix, NOT counted as failure):', JSON.stringify(overlappingValues));",
+                  "            console.log('Successful buys:', successfulBuys, '| Conflicts:', conflictBuys, '| Expected final:', expectedRemaining, '| Post-commit GET:', postStock);",
+                  "            pm.test('Post-commit GET after concurrent readers/writers matches SQLite', function () {",
+                  "                pm.expect(postStock).to.eql(expectedRemaining);",
+                  "            });",
+                  "        });",
+                  "    }",
+                  "",
+                  "    for (let w = 0; w < 3; w++) {",
+                  "        pm.sendRequest({ url: `${baseUrl}/Inventory/buy`, method: 'POST' }, function (ew, rw) {",
+                  "            writesCompleted++;",
+                  "            if (rw && rw.code === 200) successfulBuys++;",
+                  "            if (rw && rw.code === 409) conflictBuys++;",
+                  "            checkDone();",
+                  "        });",
+                  "    }",
+                  "    for (let r = 0; r < 10; r++) {",
+                  "        pm.sendRequest({ url: `${baseUrl}/Inventory/stock`, method: 'GET' }, function (er, rr) {",
+                  "            overlappingReadsCompleted++;",
+                  "            if (rr && rr.code === 200) overlappingValues.push(rr.json().remainingStock);",
+                  "            checkDone();",
+                  "        });",
+                  "    }",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/Inventory/health",
+              "host": ["{{baseUrl}}"],
+              "path": ["Inventory", "health"]
+            }
+          }
+        },
+        {
+          "name": "100 Post-Commit Consistency Checks (Purchase + Reset)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const baseUrl = pm.variables.replaceIn('{{baseUrl}}');",
+                  "let checksCompleted = 0;",
+                  "let staleCount = 0;",
+                  "let expectedStock = 5;",
+                  "const rts = [];",
+                  "",
+                  "function step(cycle) {",
+                  "    if (checksCompleted >= 100) {",
+                  "        const avgRt = rts.reduce((a, b) => a + b, 0) / rts.length;",
+                  "        console.log('=== 100 Post-Commit Consistency Checks ===');",
+                  "        console.log('Total checks:', checksCompleted, '| Stale count:', staleCount, '| Avg GET RT(ms):', avgRt.toFixed(2));",
+                  "        pm.test('Zero stale results across 100 post-commit checks', function () {",
+                  "            pm.expect(checksCompleted).to.eql(100);",
+                  "            pm.expect(staleCount).to.eql(0);",
+                  "        });",
+                  "        return;",
+                  "    }",
+                  "",
+                  "    const isReset = (cycle % 4 === 0);",
+                  "    const writeReq = isReset",
+                  "        ? { url: `${baseUrl}/Inventory/reset`, method: 'POST' }",
+                  "        : { url: `${baseUrl}/Inventory/buy`, method: 'POST' };",
+                  "",
+                  "    pm.sendRequest(writeReq, function (ew, rw) {",
+                  "        if (rw && rw.code === 200) {",
+                  "            expectedStock = rw.json().remainingStock;",
+                  "        }",
+                  "        pm.sendRequest({ url: `${baseUrl}/Inventory/stock`, method: 'GET' }, function (eg, rg) {",
+                  "            checksCompleted++;",
+                  "            if (rg) {",
+                  "                rts.push(rg.responseTime);",
+                  "                const actual = rg.json().remainingStock;",
+                  "                if (actual !== expectedStock) {",
+                  "                    staleCount++;",
+                  "                    console.error(`STALE at check #${checksCompleted}: expected ${expectedStock}, got ${actual}`);",
+                  "                }",
+                  "            } else {",
+                  "                staleCount++;",
+                  "            }",
+                  "            step(cycle + 1);",
+                  "        });",
+                  "    });",
+                  "}",
+                  "",
+                  "step(0);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/Inventory/health",
+              "host": ["{{baseUrl}}"],
+              "path": ["Inventory", "health"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "08. Concurrent Purchase Regression Test & Final Stock Verification",
+      "item": [
+        {
+          "name": "Concurrent Purchase Regression (20 Simultaneous Requests)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const baseUrl = pm.variables.replaceIn('{{baseUrl}}');",
+                  "const totalRequests = 20;",
+                  "let completed = 0;",
+                  "let successCount = 0;",
+                  "let conflictCount = 0;",
+                  "let otherCount = 0;",
+                  "const rts = [];",
+                  "",
+                  "pm.test('Pre-test reset returned 200', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    pm.expect(pm.response.json().remainingStock).to.eql(5);",
+                  "});",
+                  "",
+                  "for (let i = 0; i < totalRequests; i++) {",
+                  "    pm.sendRequest({ url: `${baseUrl}/Inventory/buy`, method: 'POST' }, function (err, res) {",
+                  "        completed++;",
+                  "        if (err) {",
+                  "            otherCount++;",
+                  "        } else {",
+                  "            rts.push(res.responseTime);",
+                  "            if (res.code === 200) successCount++;",
+                  "            else if (res.code === 409) conflictCount++;",
+                  "            else otherCount++;",
+                  "        }",
+                  "",
+                  "        if (completed === totalRequests) {",
+                  "            pm.sendRequest({ url: `${baseUrl}/Inventory/stock`, method: 'GET' }, function (stockErr, stockRes) {",
+                  "                const finalStock = stockRes.json().remainingStock;",
+                  "                console.log('=== Concurrent Purchase Regression Report ===');",
+                  "                console.log('200 OK:', successCount, '| 409 Conflict:', conflictCount, '| Other:', otherCount, '| Final Stock:', finalStock);",
+                  "                pm.test('Exactly 5 purchases succeeded (HTTP 200)', () => pm.expect(successCount).to.eql(5));",
+                  "                pm.test('Remaining 15 purchases got HTTP 409 Conflict', () => pm.expect(conflictCount).to.eql(15));",
+                  "                pm.test('Zero unexpected status codes', () => pm.expect(otherCount).to.eql(0));",
+                  "                pm.test('Final stock is 0 and never negative', () => {",
+                  "                    pm.expect(finalStock).to.eql(0);",
+                  "                    pm.expect(finalStock).to.be.at.least(0);",
+                  "                });",
+                  "            });",
+                  "        }",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/Inventory/reset",
+              "host": ["{{baseUrl}}"],
+              "path": ["Inventory", "reset"]
+            }
+          }
+        },
+        {
+          "name": "Final Stock Verification",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Final GET /Inventory/stock returned 200', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "const json = pm.response.json();",
+                  "console.log('Final Stock:', json.remainingStock, '| Cache:', pm.response.headers.get('X-Cache-Status'), '| Strategy:', pm.response.headers.get('X-Cache-Strategy'));",
+                  "pm.test('Final stock is 0 and non-negative', function () {",
+                  "    pm.expect(json.remainingStock).to.eql(0);",
+                  "    pm.expect(json.remainingStock).to.be.at.least(0);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/Inventory/stock",
+              "host": ["{{baseUrl}}"],
+              "path": ["Inventory", "stock"]
+            }
+          }
+        }
+      ]
     }
   ]
 }
