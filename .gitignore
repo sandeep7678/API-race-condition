@@ -1,0 +1,7 @@
+bin/
+obj/
+.DS_Store
+inventory.db
+inventory.db-shm
+inventory.db-wal
+Library/

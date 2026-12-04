@@ -1,0 +1,257 @@
+{
+  "info": {
+    "_postman_id": "7f6b1b6e-2f4c-4c32-9b14-1a2b3c4d5e6f",
+    "name": "InventoryAPI Concurrency Demo",
+    "description": "Demonstrates an EF Core race condition and optimistic concurrency fix using 20 simultaneous purchase requests.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:5000",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Get Current Stock",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 200', function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "const json = pm.response.json();",
+              "console.log('Current stock:', json.remainingStock);",
+              "pm.test('Response includes remainingStock', function () {",
+              "    pm.expect(json.remainingStock).to.be.a('number');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/Inventory/stock",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "Inventory",
+            "stock"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "2. Reset Stock",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 200', function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "const json = pm.response.json();",
+              "pm.test('Stock was reset to 5', function () {",
+              "    pm.expect(json.remainingStock).to.eql(5);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/Inventory/reset",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "Inventory",
+            "reset"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "3. Single Purchase",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 200 (Purchased) or 409 (Sold out)', function () {",
+              "    pm.expect(pm.response.code).to.be.oneOf([200, 409]);",
+              "});",
+              "const json = pm.response.json();",
+              "console.log('Single purchase result:', pm.response.code, json);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/Inventory/buy",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "Inventory",
+            "buy"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "4. Concurrent Purchase Test (20 Simultaneous Requests)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const baseUrl = pm.variables.replaceIn('{{baseUrl}}');",
+              "const totalRequests = 20;",
+              "let completed = 0;",
+              "let successCount = 0;",
+              "let conflictCount = 0;",
+              "let otherCount = 0;",
+              "",
+              "pm.test('Pre-test reset returned 200', function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "",
+              "for (let i = 0; i < totalRequests; i++) {",
+              "    pm.sendRequest({",
+              "        url: `${baseUrl}/Inventory/buy`,",
+              "        method: 'POST'",
+              "    }, function (err, res) {",
+              "        completed++;",
+              "",
+              "        if (err) {",
+              "            otherCount++;",
+              "            console.error(`Request #${i + 1} error:`, err);",
+              "        } else if (res.code === 200) {",
+              "            successCount++;",
+              "        } else if (res.code === 409) {",
+              "            conflictCount++;",
+              "        } else {",
+              "            otherCount++;",
+              "            console.warn(`Request #${i + 1} unexpected status:`, res.code, res.text());",
+              "        }",
+              "",
+              "        if (completed === totalRequests) {",
+              "            pm.sendRequest({",
+              "                url: `${baseUrl}/Inventory/stock`,",
+              "                method: 'GET'",
+              "            }, function (stockErr, stockRes) {",
+              "                const stockJson = !stockErr && stockRes ? stockRes.json() : {};",
+              "                const finalStock = stockJson.remainingStock;",
+              "",
+              "                console.log('=== Concurrent Purchase Test Report ===');",
+              "                console.log('Successful purchases (HTTP 200):', successCount);",
+              "                console.log('Rejected purchases (HTTP 409):', conflictCount);",
+              "                console.log('Other responses / errors:', otherCount);",
+              "                console.log('Final remaining stock:', finalStock);",
+              "",
+              "                pm.collectionVariables.set('lastSuccessCount', successCount);",
+              "                pm.collectionVariables.set('lastConflictCount', conflictCount);",
+              "                pm.collectionVariables.set('lastFinalStock', finalStock);",
+              "",
+              "                pm.test(`Summary -> Succeeded (200): ${successCount}, Rejected (409): ${conflictCount}, Final Stock: ${finalStock}`, function () {",
+              "                    pm.expect(completed).to.eql(totalRequests);",
+              "                });",
+              "",
+              "                pm.test('Exactly 5 purchases succeeded (HTTP 200)', function () {",
+              "                    pm.expect(successCount).to.eql(5);",
+              "                });",
+              "",
+              "                pm.test('Remaining 15 purchases rejected (HTTP 409 Conflict)', function () {",
+              "                    pm.expect(conflictCount).to.eql(15);",
+              "                });",
+              "",
+              "                pm.test('Final stock is 0 and never negative', function () {",
+              "                    pm.expect(finalStock).to.eql(0);",
+              "                    pm.expect(finalStock).to.be.at.least(0);",
+              "                });",
+              "            });",
+              "        }",
+              "    });",
+              "}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/Inventory/reset",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "Inventory",
+            "reset"
+          ]
+        },
+        "description": "Resets stock to 5, fires 20 simultaneous POST /Inventory/buy requests via pm.sendRequest(), checks GET /Inventory/stock, and reports 200/409 counts and final stock."
+      },
+      "response": []
+    },
+    {
+      "name": "5. Final Stock Verification",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 200', function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "const json = pm.response.json();",
+              "console.log('Verified final stock:', json.remainingStock);",
+              "pm.test('Final stock is 0', function () {",
+              "    pm.expect(json.remainingStock).to.eql(0);",
+              "});",
+              "pm.test('Final stock is never negative', function () {",
+              "    pm.expect(json.remainingStock).to.be.at.least(0);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/Inventory/stock",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "Inventory",
+            "stock"
+          ]
+        }
+      },
+      "response": []
+    }
+  ]
+}
