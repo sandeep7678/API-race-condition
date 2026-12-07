@@ -15,45 +15,51 @@ public class InventoryController : ControllerBase
         _context = context;
     }
 
-    [HttpPost("buy")]
-    public async Task<IActionResult> Buy()
-    {
-        while (true)
-        {
-        var item = await _context.Inventories.FirstOrDefaultAsync(i => i.Id == 1);
-        if (item == null)
-        {
-            return NotFound(new { Message = "Inventory item not found." });
-        }
+  
+[HttpPost("buy")]
+public async Task<IActionResult> Buy()
+{
+    // Simulate processing time under the same test conditions
+    await Task.Delay(200);
 
-        if (item.Stock <= 0)
+    var affectedRows = await _context.Inventories
+        .Where(i => i.Id == 1 && i.Stock > 0)
+        .ExecuteUpdateAsync(setters => setters
+            .SetProperty(i => i.Stock, i => i.Stock - 1));
+
+    if (affectedRows == 0)
+    {
+        var itemExists = await _context.Inventories
+            .AnyAsync(i => i.Id == 1);
+
+        if (!itemExists)
         {
-            return Conflict(new
+            return NotFound(new
             {
-                Message = "Sold out!",
-                RemainingStock = item.Stock
+                Message = "Inventory item not found."
             });
         }
 
-        // Simulate processing time to open the race condition window
-        await Task.Delay(200);
-        item.Stock--;
-        try
+        return Conflict(new
         {
-            await _context.SaveChangesAsync();
-             return Ok(new
-        {
-            Message = "Purchased!",
-            RemainingStock = item.Stock
+            Message = "Sold out!",
+            RemainingStock = 0
         });
-         
-        }
-        catch (DbUpdateConcurrencyException ex)
-        {
-            _context.ChangeTracker.Clear();
-        }
-        }
     }
+
+    var remainingStock = await _context.Inventories
+        .AsNoTracking()
+        .Where(i => i.Id == 1)
+        .Select(i => i.Stock)
+        .FirstAsync();
+
+    return Ok(new
+    {
+        Message = "Purchased!",
+        RemainingStock = remainingStock
+    });
+}
+
 
     [HttpGet("stock")]
     public async Task<IActionResult> GetStock()
